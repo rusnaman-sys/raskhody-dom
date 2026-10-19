@@ -436,7 +436,7 @@ header{
       <div class="qtyMeta"><span id="qtyBc"></span> · <span class="price" id="qtyPrice"></span></div>
     </div>
     <div class="qtyLabel">Количество</div>
-    <input type="number" id="qtyInput" inputmode="numeric" min="1" value="1">
+    <input type="number" id="qtyInput" inputmode="numeric" min="1" max="9999" maxlength="4" value="1">
     <div class="modal-btns">
       <button class="btn" onclick="cancelQty()">Отмена</button>
       <button class="btn primary" onclick="confirmQty()">✓ Записать</button>
@@ -620,8 +620,8 @@ function loadXlsx(input) {
       const range = XLSX.utils.decode_range(ws['!ref'] || 'A1');
 
       const colAbsName    = range.s.c + 0;  // A — Название товара
-      const colAbsBarcode = range.s.c + 1;  // B — Штрихкод
-      const colAbsPrice   = range.s.c + 3;  // D — Закуп. цена
+      const colAbsBarcode = range.s.c + 3;  // D — Штрихкод
+      const colAbsPrice   = range.s.c + 9;  // J — Закупочная цена
 
       for (let r = range.s.r + 1; r <= range.e.r; r++) {
         const nameCell = ws[XLSX.utils.encode_cell({r, c: colAbsName})];
@@ -691,6 +691,12 @@ function askQuantity(raw) {
 function confirmQty() {
   const qty = parseInt(document.getElementById('qtyInput').value) || 0;
   if (qty < 1) { return; }
+  if (qty > 9999) {
+    setStatus('⚠ Слишком большое количество (максимум 9999). Похоже, вбит штрихкод, а не число', 'err');
+    const q = document.getElementById('qtyInput');
+    q.value = '1'; q.focus(); q.select();
+    return;
+  }
   recordScan(pendingBarcode, qty);
   closeQtyModal();
 }
@@ -1263,7 +1269,12 @@ function addManual() {
   const bc = document.getElementById('manBc').value.trim().replace(/[^\d]/g,'');
   const name = document.getElementById('manName').value.trim();
   const price = parseFloat(document.getElementById('manPrice').value) || 0;
-  if (!bc || !name) return;
+  const st = document.getElementById('importStatus');
+
+  if (!bc || bc.length < 4) { if (st){ st.textContent='✕ Введи штрихкод (минимум 4 цифры)'; st.className='importStatus err'; } return; }
+  if (!name) { if (st){ st.textContent='✕ Введи название товара'; st.className='importStatus err'; } return; }
+
+  // сохраняем локально
   products[bc] = { name, price };
   saveProducts();
   updateDbBar();
@@ -1271,6 +1282,18 @@ function addManual() {
   document.getElementById('manBc').value = '';
   document.getElementById('manName').value = '';
   document.getElementById('manPrice').value = '';
+
+  // и отправляем в облако, чтобы товар не пропал и был виден на всех устройствах
+  if (st){ st.textContent='⏳ Сохраняю товар в облако...'; st.className='importStatus'; }
+  fetch(SCRIPT_URL, {
+    method: 'POST', mode: 'no-cors',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ action: 'addproduct', pin: APP_PIN, barcode: bc, name, price })
+  }).then(() => {
+    if (st){ st.textContent='✓ Товар добавлен: '+name; st.className='importStatus ok'; }
+  }).catch(() => {
+    if (st){ st.textContent='⚠ Добавлен локально, облако недоступно'; st.className='importStatus'; }
+  });
 }
 
 function deleteProduct(bc) {
