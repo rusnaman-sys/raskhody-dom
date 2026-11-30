@@ -10,7 +10,8 @@ var TZ = 'Asia/Almaty';
 var COLS = {
   'Выезды':   ['id', 'name', 'emoji', 'dateFrom', 'dateTo', 'place', 'members', 'status', 'createdBy', 'createdAt'],
   'Расходы':  ['id', 'tripId', 'title', 'amount', 'category', 'payer', 'splitAmong', 'date', 'addedBy', 'createdAt'],
-  'Переводы': ['id', 'tripId', 'from', 'to', 'amount', 'createdAt']
+  'Переводы': ['id', 'tripId', 'from', 'to', 'amount', 'createdAt'],
+  'Друзья':   ['id', 'name', 'phone', 'addedBy', 'createdAt']
 };
 
 function doGet(e) {
@@ -49,6 +50,8 @@ function handle(p) {
       case 'deleteExpense': deleteById('Расходы', data.id); break;
       case 'savePayment':  upsert('Переводы', data); break;
       case 'deletePayment': deleteById('Переводы', data.id); break;
+      case 'saveFriend':   upsert('Друзья', data); break;
+      case 'deleteFriend': deleteById('Друзья', data.id); break;
       default: throw new Error('Неизвестное действие: ' + action);
     }
     SpreadsheetApp.flush();
@@ -106,7 +109,8 @@ function readAll() {
   return {
     trips: readSheet('Выезды'),
     expenses: readSheet('Расходы'),
-    payments: readSheet('Переводы')
+    payments: readSheet('Переводы'),
+    friends: ss().getSheetByName('Друзья') ? readSheet('Друзья') : []
   };
 }
 
@@ -131,14 +135,13 @@ function upsert(name, obj) {
     return v;
   });
   var r = findRow(sh, obj.id);
-  if (r === -1) {
-    sh.appendRow(row);
-    r = sh.getLastRow();
-  } else {
-    sh.getRange(r, 1, 1, keys.length).setValues([row]);
-  }
-  // id и даты храним как текст, чтобы таблица их не «переделывала»
-  sh.getRange(r, 1).setNumberFormat('@');
+  if (r === -1) r = sh.getLastRow() + 1;
+  // всё храним как текст, чтобы таблица не «переделывала» id, телефоны и даты; суммы — числом
+  var rng = sh.getRange(r, 1, 1, keys.length);
+  rng.setNumberFormat('@');
+  var ai = keys.indexOf('amount');
+  if (ai >= 0) sh.getRange(r, ai + 1).setNumberFormat('#,##0');
+  rng.setValues([row]);
 }
 
 function deleteById(name, id) {

@@ -197,7 +197,7 @@ const store = {
 };
 
 /* ======================= ДАННЫЕ ======================= */
-let DB = store.get('vz_cache', null) || {trips:[], expenses:[], payments:[]};
+let DB = store.get('vz_cache', null) || {trips:[], expenses:[], payments:[], friends:[]};
 let ME = store.get('vz_me', '');
 let PIN = store.get('vz_pin', '');
 let loaded = !!store.get('vz_cache', null);
@@ -220,11 +220,11 @@ function jsonp(params){
 
 /* демо-бэкенд в localStorage — та же логика, что в Apps Script */
 const demoApi = {
-  db(){ return store.get('vz_demo', {trips:[], expenses:[], payments:[]}); },
+  db(){ const d = store.get('vz_demo', {}); ['trips','expenses','payments','friends'].forEach(k => d[k] = d[k] || []); return d; },
   save(d){ store.set('vz_demo', d); },
   call(action, data){
     const d = this.db();
-    const coll = {saveTrip:'trips', saveExpense:'expenses', savePayment:'payments', deleteExpense:'expenses', deletePayment:'payments'}[action];
+    const coll = {saveTrip:'trips', saveExpense:'expenses', savePayment:'payments', saveFriend:'friends', deleteExpense:'expenses', deletePayment:'payments', deleteFriend:'friends'}[action];
     if (action.startsWith('save')) {
       const row = {...data}; for (const k in row) if (Array.isArray(row[k])) row[k] = row[k].join(', ');
       const i = d[coll].findIndex(x => x.id === data.id); i>=0 ? d[coll][i] = row : d[coll].push(row);
@@ -240,6 +240,8 @@ const demoApi = {
 function setSync(s){ syncState = s; const el = $('#sync'); if (el) el.className = 'sync ' + (s==='ok'?'':s); }
 
 function normalize(d){
+  d.trips = d.trips||[]; d.expenses = d.expenses||[]; d.payments = d.payments||[]; d.friends = d.friends||[];
+  d.friends.forEach(f => { f.name = String(f.name||''); f.phone = normPhone(f.phone); });
   d.trips.forEach(t => { t.members = splitList(t.members); t.status = t.status || 'open'; t.dateFrom = String(t.dateFrom||'').slice(0,10); t.dateTo = String(t.dateTo||'').slice(0,10); });
   d.expenses.forEach(e => { e.amount = Number(e.amount)||0; e.date = String(e.date||'').slice(0,10); });
   d.payments.forEach(p => { p.amount = Number(p.amount)||0; });
@@ -327,8 +329,29 @@ function settle(people){
   return out;
 }
 
+function normPhone(v){
+  let d = String(v||'').replace(/\D/g,'');
+  if (d.length === 11 && d[0] === '8') d = '7' + d.slice(1);
+  if (d.length === 10) d = '7' + d;
+  return d;
+}
+const phoneOk = v => normPhone(v).length >= 11;
+const fmtPhone = v => { const d = normPhone(v); return d.length === 11 ? `+${d[0]} ${d.slice(1,4)} ${d.slice(4,7)} ${d.slice(7,9)} ${d.slice(9)}` : (d ? '+'+d : ''); };
+const friendOf = name => DB.friends.find(f => f.name.toLowerCase() === String(name).toLowerCase());
+const tripUrl = id => location.href.split('#')[0] + '#/t/' + encodeURIComponent(id);
+function inviteText(t){
+  return `${t.emoji||'🏕️'} ${t.name}${t.dateFrom ? ' ('+fmtRange(t.dateFrom,t.dateTo)+')' : ''}\nТы в выезде! Траты записываем тут:\n${tripUrl(t.id)}`;
+}
+const waLink = (phone, text) => `https://wa.me/${normPhone(phone)}?text=${encodeURIComponent(text)}`;
+function saveFriend(name, phone){
+  const ex = friendOf(name);
+  const obj = ex ? {...ex, phone: normPhone(phone)} : {id: uid('f'), name, phone: normPhone(phone), addedBy: ME, createdAt: nowIso()};
+  mutate('saveFriend', obj, upsertLocal('friends', obj));
+  return obj;
+}
+
 function allNames(){
-  const s = new Set(); DB.trips.forEach(t => t.members.forEach(m => s.add(m))); if (ME) s.add(ME);
+  const s = new Set(); DB.friends.forEach(f => s.add(f.name)); DB.trips.forEach(t => t.members.forEach(m => s.add(m))); if (ME) s.add(ME);
   return [...s].sort((a,b)=>a.localeCompare(b,'ru'));
 }
 
@@ -357,7 +380,8 @@ function render(){
 function topBar(){
   return `<div class="top">
     <div class="brand"><div class="logo">🔥</div><h1>Выезды</h1></div>
-    <button class="me" onclick="askMe(true)"><span class="sync ${syncState==='ok'?'':syncState}" id="sync"></span>${av(ME)}<span class="ell">${esc(ME)}</span></button>
+    <div class="row" style="gap:8px;min-width:0"><button class="iconbtn" onclick="openFriends()" aria-label="Друзья">👥</button>
+    <button class="me" onclick="askMe(true)" style="max-width:none"><span class="sync ${syncState==='ok'?'':syncState}" id="sync"></span>${av(ME)}<span class="ell">${esc(ME)}</span></button></div>
   </div>` + (DEMO ? `<div class="demo">Демо-режим: данные хранятся только в этом браузере. Подключите Apps Script, чтобы делиться с друзьями.</div>` : '');
 }
 
@@ -503,7 +527,8 @@ function infoTab(t, c){
     <div class="muted" style="font-size:13px;margin-top:14px">Создал ${esc(t.createdBy||'—')}${t.createdAt?' · '+fmtDate(t.createdAt):''}</div>
   </div>
   <button class="btn sec" onclick="openTripForm('${esc(t.id)}')">✏️ Редактировать выезд</button>
-  <button class="btn sec sm" onclick="shareTrip('${esc(t.id)}')">↗ Отправить ссылку друзьям</button>
+  <button class="btn sm" style="background:#25d366;color:#08240f" onclick="openInvite('${esc(t.id)}')">💬 Пригласить в WhatsApp</button>
+  <button class="btn sec sm" onclick="shareTrip('${esc(t.id)}')">↗ Поделиться ссылкой</button>
   <button class="btn ${closed?'sec':''}" onclick="toggleClose('${esc(t.id)}')">${closed ? '↺ Открыть снова' : '🏁 Завершить выезд'}</button>
   <div class="hint">${closed ? 'Выезд завершён — новые траты добавить нельзя, пока не откроете снова.' : 'После завершения траты фиксируются, остаются только расчёты.'}</div>
   <button class="btn danger sm" style="margin-top:30px" onclick="delTrip('${esc(t.id)}')">Удалить выезд</button>`;
@@ -530,6 +555,56 @@ function askPin(){
     <button class="btn" onclick="PIN=$('#pinInp').value.trim();store.set('vz_pin',PIN);closeSheet();refresh()">Войти</button>`);
 }
 
+/* --- приглашения в WhatsApp --- */
+function openInvite(tripId){
+  const t = DB.trips.find(x=>x.id===tripId); if (!t) return;
+  const others = t.members.filter(m => m !== ME);
+  const text = inviteText(t);
+  openSheet(`<h3>Пригласить в WhatsApp</h3>
+    <div class="card" style="font-size:14px;white-space:pre-line;color:var(--muted);padding:12px 14px;margin-top:-6px">${esc(text)}</div>
+    <div style="margin-top:14px">${others.length ? others.map(m => { const f = friendOf(m); const ph = f && f.phone;
+      return `<div class="xfer">${av(m)}<div class="grow"><div style="font-weight:700" class="ell">${esc(m)}</div>
+        ${ph ? `<div class="muted num" style="font-size:12.5px">${esc(fmtPhone(ph))}</div>` : `<div class="row" style="margin-top:6px;gap:6px"><input class="inp" style="padding:9px 10px;font-size:14px" placeholder="Номер телефона" inputmode="tel" id="ph_${esc(m)}"><button class="pill ghost" data-n="${esc(m)}" onclick="invPhone(this.dataset.n,'${esc(t.id)}')">OK</button></div>`}</div>
+        ${ph ? `<a class="pill" style="background:#25d366;color:#08240f;text-decoration:none" href="${waLink(ph, text)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}</div>`; }).join('') : '<div class="muted">В выезде пока только вы — добавьте участников.</div>'}</div>
+    <div class="hint">Откроется WhatsApp с готовым текстом — останется нажать «Отправить».</div>
+    <button class="btn sec" onclick="closeSheet()">Готово</button>`);
+}
+function invPhone(name, tripId){
+  const inp = document.getElementById('ph_' + name); const v = inp ? inp.value : '';
+  if (!phoneOk(v)) return toast('Проверьте номер телефона');
+  saveFriend(name, v); openInvite(tripId);
+}
+
+/* --- друзья --- */
+function openFriends(){
+  const list = [...DB.friends].sort((a,b)=>a.name.localeCompare(b.name,'ru'));
+  const noPhone = allNames().filter(n => !friendOf(n) && n !== ME);
+  openSheet(`<h3>Друзья · ${list.length}</h3>
+    <div class="muted" style="font-size:14px;margin-top:-8px">Общий список для всех. Добавить может любой — сразу с номером телефона.</div>
+    <div style="margin-top:14px">${list.map(f => `<button class="xfer" style="width:100%;text-align:left" data-id="${esc(f.id)}" onclick="editFriend(this.dataset.id)">${av(f.name)}<div class="grow"><div style="font-weight:700" class="ell">${esc(f.name)}</div><div class="muted num" style="font-size:12.5px">${f.phone ? esc(fmtPhone(f.phone)) : '<span style="color:var(--red)">нет номера</span>'}</div></div><span class="dim">✎</span></button>`).join('')}
+    ${noPhone.map(n => `<button class="xfer" style="width:100%;text-align:left" data-n="${esc(n)}" onclick="editFriend(null,this.dataset.n)">${av(n)}<div class="grow"><div style="font-weight:700" class="ell">${esc(n)}</div><div style="font-size:12.5px;color:var(--red)">нет номера — нажмите, чтобы добавить</div></div><span class="dim">✎</span></button>`).join('')}</div>
+    <label class="l">Добавить друга</label>
+    <div class="two"><input class="inp" id="frName" placeholder="Имя" maxlength="24"><input class="inp" id="frPhone" placeholder="+7 700 000 00 00" inputmode="tel" maxlength="20"></div>
+    <div class="hint err" id="frErr"></div>
+    <button class="btn" onclick="addFriend()">＋ Добавить</button>`);
+}
+function addFriend(){
+  const n = String($('#frName').value||'').replace(/[,:'"\\]/g,'').trim(), ph = $('#frPhone').value;
+  const err = m => { $('#frErr').textContent = m; };
+  if (!n) return err('Введите имя');
+  if (!phoneOk(ph)) return err('Введите номер телефона (например +7 701 123 45 67)');
+  const ex = friendOf(n); if (ex && ex.phone) return err(`${ex.name} уже есть в списке`);
+  saveFriend(ex ? ex.name : n, ph); toast('✓ ' + n + ' добавлен'); openFriends();
+}
+function editFriend(id, name){
+  const f = id ? DB.friends.find(x=>x.id===id) : {name, phone:''};
+  openSheet(`<h3>${esc(f.name)}</h3>
+    <label class="l">Телефон</label><input class="inp" id="efPhone" inputmode="tel" value="${esc(f.phone ? fmtPhone(f.phone) : '')}" placeholder="+7 700 000 00 00">
+    <div class="hint err" id="efpErr"></div>
+    <button class="btn" data-n="${esc(f.name)}" onclick="if(!phoneOk($('#efPhone').value)){$('#efpErr').textContent='Проверьте номер';return;} saveFriend(this.dataset.n,$('#efPhone').value); toast('Сохранено'); openFriends()">Сохранить</button>
+    <button class="btn sec sm" onclick="openFriends()">‹ Назад</button>`);
+}
+
 /* --- форма выезда --- */
 let tf = null;
 function openTripForm(id){
@@ -548,11 +623,22 @@ function drawTripForm(){
     <label class="l">Участники · ${tf.members.length}</label>
     <div class="chips">${tf.members.map(m=>`<button class="chip on" data-n="${esc(m)}" onclick="tfRemove(this.dataset.n)">${av(m)}${esc(m)}<span class="x">✕</span></button>`).join('')}</div>
     ${sug.length ? `<div class="hint" style="margin:12px 2px 6px">Добавить из друзей:</div><div class="chips">${sug.map(n=>`<button class="chip" data-n="${esc(n)}" onclick="tfAdd(this.dataset.n)">${av(n)}${esc(n)}</button>`).join('')}</div>` : ''}
-    <div class="row" style="margin-top:10px"><input class="inp grow" id="tfNew" placeholder="Имя нового участника" maxlength="24" onkeydown="if(event.key==='Enter'){tfAdd(this.value)}"><button class="iconbtn" style="height:50px;width:50px" onclick="tfAdd($('#tfNew').value)">＋</button></div>
+    <div class="hint" style="margin:14px 2px 6px">Новый человек:</div>
+    <div class="two"><input class="inp" id="tfNew" placeholder="Имя" maxlength="24"><input class="inp" id="tfPhone" placeholder="+7 700 000 00 00" inputmode="tel" maxlength="20"></div>
+    <button class="btn sec sm" onclick="tfAddNew()">＋ Добавить участника</button>
     <div class="hint err" id="tfErr"></div>
     <button class="btn" onclick="saveTrip()">${tf._isNew ? 'Создать выезд' : 'Сохранить'}</button>`);
 }
-function tfAdd(n){ n = String(n||'').replace(/[,:'"\\]/g,'').trim(); if (!n) return; if (!tf.members.includes(n)) tf.members.push(n); drawTripForm(); setTimeout(()=>$('#tfNew')&&$('#tfNew').focus(),50); }
+function tfAdd(n){ n = String(n||'').replace(/[,:'"\\]/g,'').trim(); if (!n) return; if (!tf.members.includes(n)) tf.members.push(n); drawTripForm(); }
+function tfAddNew(){
+  const n = String($('#tfNew').value||'').replace(/[,:'"\\]/g,'').trim(), ph = $('#tfPhone').value;
+  const err = m => { $('#tfErr').textContent = m; };
+  if (!n) return err('Введите имя');
+  const ex = friendOf(n);
+  if (!(ex && ex.phone) && !phoneOk(ph)) return err('Введите номер телефона (например +7 701 123 45 67)');
+  if (phoneOk(ph)) saveFriend(ex ? ex.name : n, ph);
+  tfAdd(ex ? ex.name : n);
+}
 function tfRemove(n){
   if (!tf._isNew) {
     const used = DB.expenses.some(e => e.tripId===tf.id && (e.payer===n || Object.keys(shares(e, [])).includes(n))) || DB.payments.some(p => p.tripId===tf.id && (p.from===n||p.to===n));
@@ -567,8 +653,8 @@ function saveTrip(){
   const isNew = tf._isNew;
   mutate('saveTrip', obj, upsertLocal('trips', obj));
   closeSheet();
-  if (isNew) { tab = 'exp'; location.hash = '#/t/' + encodeURIComponent(obj.id); }
-  toast(isNew ? '🎉 Выезд создан' : 'Сохранено');
+  if (isNew) { tab = 'exp'; location.hash = '#/t/' + encodeURIComponent(obj.id); toast('🎉 Выезд создан'); if (obj.members.some(m => m !== ME)) setTimeout(() => openInvite(obj.id), 450); }
+  else toast('Сохранено');
 }
 function toggleClose(id){
   const t = DB.trips.find(x=>x.id===id); const obj = {...t, status: t.status==='closed' ? 'open' : 'closed'};
@@ -675,7 +761,7 @@ function undoPay(id){ if (!confirm('Отменить этот перевод?'))
 
 function shareTrip(id){
   const t = DB.trips.find(x=>x.id===id);
-  const url = location.href.split('#')[0] + '#/t/' + encodeURIComponent(id);
+  const url = tripUrl(id);
   const text = `${t.emoji||''} ${t.name} — записываем общие траты тут:`;
   if (navigator.share) navigator.share({title: t.name, text, url}).catch(()=>{});
   else copyText(text + ' ' + url, 'Ссылка скопирована');
