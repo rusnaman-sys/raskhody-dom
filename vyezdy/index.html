@@ -204,7 +204,18 @@ let loaded = !!store.get('vz_cache', null);
 let syncState = 'ok';
 const DEMO = !API_URL;
 
-function jsonp(params){
+// Основной канал — fetch без кук (не ломается, когда в браузере несколько Google-аккаунтов); запасной — JSONP
+async function jsonp(params){
+  const q = new URLSearchParams({...params, pin: PIN, _: Date.now()});
+  let res;
+  try {
+    const r = await fetch(API_URL + (API_URL.includes('?') ? '&' : '?') + q.toString(), {credentials:'omit', cache:'no-store'});
+    res = await r.json();
+  } catch (e) { return jsonpTag(params); }
+  if (res && res.ok) return res.data;
+  throw new Error(res && res.error || 'Ошибка');
+}
+function jsonpTag(params){
   return new Promise((resolve, reject) => {
     const cb = '__vz' + Math.random().toString(36).slice(2);
     const q = new URLSearchParams({...params, pin: PIN, callback: cb, _: Date.now()});
